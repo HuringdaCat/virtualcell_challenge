@@ -1,0 +1,12 @@
+[project]
+name = "virtualcell-challenge"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "vcpi",
+    "vcpi-prediction-contest",
+]
+
+[tool.uv.sources]
+vcpi-prediction-contest = { git = "https://github.com/virtualcell-vcpi/vcpi-prediction-contest-2026.git" }
+vcpi = { git = "https://github.com/virtualcell-vcpi/vcpi-client.git" }
