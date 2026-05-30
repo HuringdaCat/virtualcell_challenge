@@ -31,6 +31,10 @@ def main():
     normed = pd.read_parquet(DATA / "normed_logcpm.parquet")  # genes × samples
     meta = pd.read_parquet(DATA / "train_metadata.parquet")
 
+    # Normalize sample IDs to string to match normalized matrix column labels.
+    meta = meta.copy()
+    meta["sequenced_id"] = meta["sequenced_id"].astype(str)
+
     present_ids = set(normed.columns)
     treat_meta = meta[
         (meta["is_control"] == False) &
@@ -48,6 +52,10 @@ def main():
     print(f"  Running DE for top {len(top_compounds)} compounds by replicate count")
     print(f"  Replicate count range: {rep_counts.head(TOP_N).min()} – {rep_counts.head(TOP_N).max()}")
 
+    if not top_compounds:
+        print("No compounds matched filter criteria; no DE results written.")
+        return
+
     all_de_results = []
 
     for rank, compound_id in enumerate(top_compounds):
@@ -56,6 +64,9 @@ def main():
 
         treat_ids = cgroup["sequenced_id"].tolist()
         dmso_ids = dmso_meta[dmso_meta["job_id"] == dominant_job]["sequenced_id"].tolist()
+
+        if len(treat_ids) < 2 or len(dmso_ids) < 2:
+            continue
 
         treat_expr = normed[treat_ids].values.T   # (n_treat, n_genes)
         dmso_expr = normed[dmso_ids].values.T     # (n_dmso, n_genes)

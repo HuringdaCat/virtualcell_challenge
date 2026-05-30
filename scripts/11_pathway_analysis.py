@@ -20,6 +20,7 @@ FIGURES = Path(__file__).parent.parent / "figures"
 FIGURES.mkdir(exist_ok=True)
 
 TOP_COMPOUNDS_FOR_GSEA = 20  # GSEA is slow; run on top compounds only
+MAX_COMPOUNDS_FOR_CLUSTER = 1000
 
 
 def run_gsea(de_df: pd.DataFrame, top_n: int = TOP_COMPOUNDS_FOR_GSEA):
@@ -30,15 +31,28 @@ def run_gsea(de_df: pd.DataFrame, top_n: int = TOP_COMPOUNDS_FOR_GSEA):
         print("  gseapy not installed — skipping GSEA. Install with: uv add gseapy")
         return pd.DataFrame()
 
+    sample_gene_ids = de_df["gene_id"].astype(str).head(200)
+    ensg_fraction = sample_gene_ids.str.startswith("ENSG").mean()
+    if ensg_fraction > 0.8:
+        print("  Gene IDs appear to be Ensembl IDs; MSigDB_Hallmark_2020 expects gene symbols.")
+        print("  Skipping GSEA (provide an Ensembl->symbol mapping to enable this step).")
+        return pd.DataFrame()
+
     compounds = de_df["compound_id"].value_counts().head(top_n).index.tolist()
     gsea_records = []
 
     for compound_id in compounds:
         cde = de_df[de_df["compound_id"] == compound_id].copy()
+        # de_results stores p-values as float32; use a representable floor to avoid inf values.
+        safe_padj = np.clip(cde["padj"].to_numpy(dtype=np.float64), 1e-16, 1.0)
         cde["rank_metric"] = (
-            np.sign(cde["log2fc"]) * (-np.log10(np.clip(cde["padj"], 1e-300, 1)))
+            np.sign(cde["log2fc"].to_numpy(dtype=np.float64)) * (-np.log10(safe_padj))
         )
-        rnk = cde.set_index("gene_id")["rank_metric"].sort_values(ascending=False)
+        rnk = cde.set_index("gene_id")["rank_metric"].replace([np.inf, -np.inf], np.nan).dropna()
+        rnk = rnk.sort_values(ascending=False)
+
+        if rnk.empty:
+            continue
 
         try:
             res = gp.prerank(
@@ -78,12 +92,20 @@ def run_moa_clustering(delta_df: pd.DataFrame, n_genes: int = 500):
     mat_clipped = mat.clip(-clip_val, clip_val)
 
     n_compounds = len(mat_clipped)
+    if n_compounds > MAX_COMPOUNDS_FOR_CLUSTER:
+        # Keep the most perturbed compounds to preserve signal and bound clustering cost.
+        row_strength = mat_clipped.abs().mean(axis=1)
+        keep_rows = row_strength.nlargest(MAX_COMPOUNDS_FOR_CLUSTER).index
+        mat_clipped = mat_clipped.loc[keep_rows]
+        n_compounds = len(mat_clipped)
+        print(f"  Using top {n_compounds} compounds by mean |delta| for clustermap")
+
     figsize = (14, max(8, n_compounds * 0.15))
 
     print(f"  Clustering {n_compounds} compounds × {n_genes} genes...")
     g = sns.clustermap(
         mat_clipped,
-        method="ward",
+        method="average",
         metric="correlation",
         cmap="RdBu_r",
         center=0,

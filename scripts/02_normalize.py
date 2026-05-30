@@ -23,7 +23,9 @@ def main():
     print(f"  Scored genes: {len(scored_genes):,}")
 
     print("Loading QC-passing sample IDs...")
-    qc_ids = set(pd.read_parquet(DATA / "qc_pass_ids.parquet")["sequenced_id"].tolist())
+    qc_ids = set(
+        pd.read_parquet(DATA / "qc_pass_ids.parquet")["sequenced_id"].astype(str).tolist()
+    )
     print(f"  QC-passing samples: {len(qc_ids):,}")
 
     print("Loading counts matrix (this may take a minute)...")
@@ -32,6 +34,9 @@ def main():
     # gene_id is a regular column (not index) — set it
     if "gene_id" in counts.columns:
         counts = counts.set_index("gene_id")
+
+    # Keep sample IDs in a common representation for reliable set membership.
+    counts.columns = counts.columns.astype(str)
 
     print(f"  Raw shape: {counts.shape}")
 
@@ -45,6 +50,12 @@ def main():
     counts = counts.loc[:, col_mask]
     print(f"  After sample filter: {counts.shape}")
 
+    if counts.shape[1] == 0:
+        raise ValueError(
+            "No samples remain after QC filter. Check sequenced_id type/format in "
+            "qc_pass_ids.parquet vs train_counts.parquet columns."
+        )
+
     print("Normalizing: CPM + log1p...")
     counts_f32 = counts.astype(np.float32)
     del counts  # free memory
@@ -56,7 +67,11 @@ def main():
     # Avoid division by zero for empty libraries
     lib_sizes = lib_sizes.replace(0, 1)
     cpm = counts_f32.divide(lib_sizes, axis=1) * 1_000_000
-    log_cpm = np.log1p(cpm).astype(np.float32)
+    log_cpm = pd.DataFrame(
+        np.log1p(cpm.to_numpy(dtype=np.float32)),
+        index=cpm.index,
+        columns=cpm.columns,
+    )
 
     print(f"  Output shape: {log_cpm.shape}")
     print(f"  Value range: [{log_cpm.min().min():.3f}, {log_cpm.max().max():.3f}]")

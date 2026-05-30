@@ -12,7 +12,6 @@ Outputs:
 """
 
 import pandas as pd
-import numpy as np
 from pathlib import Path
 from collections import defaultdict
 
@@ -22,13 +21,14 @@ DATA = Path(__file__).parent.parent / "data"
 def main():
     print("Loading data...")
     normed = pd.read_parquet(DATA / "normed_logcpm.parquet")  # genes × samples
+    normed.columns = normed.columns.astype(str)
     meta = pd.read_parquet(DATA / "train_metadata.parquet")
+    meta["sequenced_id"] = meta["sequenced_id"].astype(str)
     dmso_baselines = pd.read_parquet(DATA / "dmso_baselines.parquet")  # genes × jobs+global
     weights = pd.read_parquet(DATA / "weights.parquet")
 
     scored_genes = weights.index.tolist()
     present_ids = set(normed.columns)
-    available_jobs = [c for c in dmso_baselines.columns if c != "global"]
 
     # Filter to treatment samples at 10 µM (10,000 nM)
     treat_meta = meta[
@@ -36,6 +36,11 @@ def main():
         (meta["compound_concentration"] == 10_000) &
         (meta["sequenced_id"].isin(present_ids))
     ].copy()
+    if treat_meta.empty:
+        raise ValueError(
+            "No treatment samples matched filter (is_control=False, concentration=10_000, "
+            "sequenced_id in normed columns). Check sequenced_id formatting and concentration units."
+        )
     print(f"Treatment samples at 10 µM (in normed matrix): {len(treat_meta):,}")
     print(f"Unique compounds: {treat_meta['compound'].nunique():,}")
 
@@ -51,6 +56,8 @@ def main():
     print(f"\nComputing deltas for {n_groups:,} (compound, job) groups...")
 
     for i, ((compound_id, job_id), group) in enumerate(grouped):
+        compound_id = str(compound_id)
+        job_id = str(job_id)
         if i % 500 == 0:
             print(f"  [{i}/{n_groups}] {compound_id[:8]}... job={job_id}")
 
@@ -72,16 +79,7 @@ def main():
 
     # Average across jobs per compound
     print("\nAggregating across jobs per compound...")
-    compound_abs = {}
-    compound_delta = {}
-
-    for compound_id in per_job_abs:
-        abs_list = per_job_abs[compound_id]
-        delta_list = per_job_deltas[compound_id]
-        compound_abs[compound_id] = pd.concat(abs_list, axis=1).mean(axis=1)
-        compound_delta[compound_id] = pd.concat(delta_list, axis=1).mean(axis=1)
-
-    n_seen = len(compound_abs)
+    n_seen = len(per_job_abs)
     n_unseen = total_in_weights - n_seen
     print(f"\nSeen compounds (have training data): {n_seen:,}")
     print(f"Unseen compounds (prediction only):  {n_unseen:,}")
@@ -94,19 +92,27 @@ def main():
           f"min={replicate_counts.min()}, "
           f"max={replicate_counts.max()}")
 
-    # Build DataFrames aligned to scored_genes
-    print("\nBuilding output DataFrames...")
-    abs_df = pd.DataFrame.from_dict(compound_abs, orient="index")
-    abs_df = abs_df[scored_genes]
+    # Build and write outputs sequentially to reduce peak memory.
+    print("\nBuilding absolute target DataFrame...")
+    compound_abs = {}
+    for compound_id, abs_list in per_job_abs.items():
+        compound_abs[compound_id] = pd.concat(abs_list, axis=1).mean(axis=1)
+    abs_df = pd.DataFrame.from_dict(compound_abs, orient="index").reindex(columns=scored_genes)
     abs_df.index.name = "compound"
-
-    delta_df = pd.DataFrame.from_dict(compound_delta, orient="index")
-    delta_df = delta_df[scored_genes]
-    delta_df.index.name = "compound"
-
     abs_df.to_parquet(DATA / "compound_abs_targets.parquet")
-    delta_df.to_parquet(DATA / "compound_delta_targets.parquet")
     print(f"Saved compound_abs_targets.parquet:   {abs_df.shape}")
+
+    # Free memory before building delta targets.
+    del compound_abs
+    del abs_df
+
+    print("Building delta target DataFrame...")
+    compound_delta = {}
+    for compound_id, delta_list in per_job_deltas.items():
+        compound_delta[compound_id] = pd.concat(delta_list, axis=1).mean(axis=1)
+    delta_df = pd.DataFrame.from_dict(compound_delta, orient="index").reindex(columns=scored_genes)
+    delta_df.index.name = "compound"
+    delta_df.to_parquet(DATA / "compound_delta_targets.parquet")
     print(f"Saved compound_delta_targets.parquet: {delta_df.shape}")
 
 

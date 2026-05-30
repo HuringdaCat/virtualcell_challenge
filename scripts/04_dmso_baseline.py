@@ -12,10 +12,12 @@ DATA = Path(__file__).parent.parent / "data"
 def main():
     print("Loading normalized expression...")
     normed = pd.read_parquet(DATA / "normed_logcpm.parquet")  # genes × samples
+    normed.columns = normed.columns.astype(str)
     print(f"  Shape: {normed.shape}")
 
     print("Loading metadata...")
     meta = pd.read_parquet(DATA / "train_metadata.parquet")
+    meta["sequenced_id"] = meta["sequenced_id"].astype(str)
 
     dmso_meta = meta[meta["is_control"] == True]
     print(f"  DMSO samples in metadata: {len(dmso_meta):,}")
@@ -24,6 +26,12 @@ def main():
     present_ids = set(normed.columns)
     dmso_meta = dmso_meta[dmso_meta["sequenced_id"].isin(present_ids)]
     print(f"  DMSO samples present in normed matrix: {len(dmso_meta):,}")
+
+    if dmso_meta.empty:
+        raise ValueError(
+            "No DMSO samples matched normalized matrix columns. "
+            "Check sequenced_id formatting between metadata and normed_logcpm.parquet."
+        )
 
     baselines = {}
 
