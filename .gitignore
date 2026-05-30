@@ -1,0 +1,7 @@
+data/
+figures/
+.env
+__pycache__/
+*.pyc
+*.pkl
+.venv/
