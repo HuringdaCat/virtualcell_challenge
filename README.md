@@ -32,14 +32,17 @@ This repository captures my full hackathon workflow: data QC, normalization, bat
 
 ## Key Results
 
-From `data/training_performance_report.md` (5-fold CV, weighted MSE):
+### Model Performance
+![Training curve](figures/readme_training_curve.png)
 
-- Ridge (all compounds): `0.236606`
-- KNN (all compounds): `0.244917`
-- Ensemble (all compounds): `0.234070`
-- Relative improvement:
-  - vs Ridge: `~1.07%`
-  - vs KNN: `~4.43%`
+*5-fold cross-validation weighted MSE. Ensemble (70% Ridge + 30% KNN) outperforms both base models.*
+
+### Chemical Space Coverage
+![Chemical space](figures/readme_chemical_space.png)
+
+*UMAP of 14,031 compounds using Morgan fingerprint Jaccard distances. 
+Red = training compounds (13,474); blue = unseen test set (557).*
+
 
 ## Repository Structure
 
