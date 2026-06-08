@@ -1,5 +1,4 @@
 data/
-figures/
 .env
 __pycache__/
 *.pyc
